@@ -1,0 +1,252 @@
+openapi: 3.0.3
+info:
+  title: URL Shortener API
+  version: "1.0.0"
+  description: >
+    A minimal URL shortener. Submit an http/https URL and receive a stable,
+    fixed-length base62 short code; follow a code to get a 302 redirect to the
+    original URL (stored byte-for-byte, A-3); inspect click statistics; and
+    delete a mapping. Re-shortening an already-known URL returns the SAME code
+    without resetting its stats (A-1 idempotent dedupe). All error responses use
+    a single-key JSON envelope `{ "detail": "<message>" }` (AC-21); the service
+    never emits a stack trace, an HTML error page, a 422, or a 413.
+servers:
+  - url: http://127.0.0.1:8000
+    description: Local service (bind host is always 127.0.0.1).
+
+paths:
+  /api/shorten:
+    post:
+      operationId: shortenUrl
+      summary: Create (or return the existing) short code for a URL.
+      description: >
+        Validation is performed centrally on the raw request body: the body is
+        capped at 8192 bytes (streamed, rejected before buffering), must be a
+        JSON object with a string `url` of at most 2048 UTF-8 bytes, no control
+        characters (CR/LF/NUL), an http/https scheme (case-insensitive), and a
+        real host. If the URL was already shortened, the existing code is
+        returned (A-1); otherwise a fresh non-reserved base62 code is minted
+        with bounded collision retry (A-2). Never returns 422 or 413.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShortenRequest"
+      responses:
+        "201":
+          description: Short code created, or existing code returned (A-1 dedupe).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShortenResponse"
+        "400":
+          description: >
+            Malformed or disallowed input (bad JSON, non-object body, missing or
+            non-string `url`, empty/whitespace URL, control characters, URL over
+            2048 bytes, body over 8192 bytes, or a non-http/https scheme / no host).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "405":
+          description: Method not allowed on this known path.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /{code}:
+    get:
+      operationId: redirectToUrl
+      summary: Redirect to the original URL and increment the click counter.
+      description: >
+        On a hit, returns a real 302 whose `Location` header is the stored URL
+        byte-for-byte (A-3) and atomically increments the click counter (AC-4).
+        A miss (unknown, deleted, or hostile `{code}`) returns 404 and never
+        increments any counter.
+      parameters:
+        - $ref: "#/components/parameters/Code"
+      responses:
+        "302":
+          description: Redirect to the stored URL.
+          headers:
+            Location:
+              description: The stored URL, byte-identical to what was submitted (A-3).
+              required: true
+              schema:
+                type: string
+          content: {}
+        "404":
+          description: No mapping for this code (unknown, deleted, or invalid).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/stats/{code}:
+    get:
+      operationId: getStats
+      summary: Return click statistics for a code.
+      parameters:
+        - $ref: "#/components/parameters/Code"
+      responses:
+        "200":
+          description: Statistics for the code.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Stats"
+        "404":
+          description: No mapping for this code.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "405":
+          description: Method not allowed on this known path.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/{code}:
+    delete:
+      operationId: deleteCode
+      summary: Delete a code mapping.
+      description: >
+        Removes the mapping and returns 204 with an empty body. A second delete
+        of the same code (or deleting an unknown/hostile code) returns 404.
+      parameters:
+        - $ref: "#/components/parameters/Code"
+      responses:
+        "204":
+          description: Mapping deleted (empty body).
+        "404":
+          description: No mapping for this code (already deleted or unknown).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "405":
+          description: Method not allowed on this known path.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /health:
+    get:
+      operationId: health
+      summary: Liveness probe.
+      description: >
+        Touches the datastore and returns `{"status":"ok"}`. Requires no auth
+        and works against an empty database (AC-7).
+      responses:
+        "200":
+          description: Service is healthy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+
+components:
+  parameters:
+    Code:
+      name: code
+      in: path
+      required: true
+      description: A short code. Well-formed codes match the A-2 pattern below.
+      schema:
+        type: string
+        pattern: "^[0-9A-Za-z]{7}$"
+
+  schemas:
+    ShortenRequest:
+      type: object
+      required:
+        - url
+      properties:
+        url:
+          type: string
+          maxLength: 2048
+          description: >
+            The URL to shorten. Must be an http/https URL with a real host and
+            at most 2048 UTF-8 bytes; no control characters.
+          example: "https://example.com/some/very/long/path"
+      additionalProperties: true
+
+    ShortenResponse:
+      type: object
+      required:
+        - code
+        - short_url
+      properties:
+        code:
+          type: string
+          pattern: "^[0-9A-Za-z]{7}$"
+          description: The base62 short code (A-2).
+          example: "a1B2c3D"
+        short_url:
+          type: string
+          format: uri
+          description: >
+            The absolute short URL whose path is exactly `/<code>`. When
+            URLSHORT_BASE_URL is set it is `<base_url>/<code>` (joined with
+            exactly one slash); otherwise the `scheme://host` origin is derived
+            from the incoming request (Host header) so the value is always an
+            absolute http(s) URL.
+          example: "http://127.0.0.1:8000/a1B2c3D"
+
+    Stats:
+      type: object
+      required:
+        - url
+        - code
+        - clicks
+        - created_at
+      properties:
+        url:
+          type: string
+          description: The stored URL, byte-identical to what was submitted (A-3).
+          example: "https://example.com/some/very/long/path"
+        code:
+          type: string
+          pattern: "^[0-9A-Za-z]{7}$"
+          example: "a1B2c3D"
+        clicks:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Number of successful redirects served for this code.
+          example: 42
+        created_at:
+          type: string
+          description: >
+            ISO-8601 UTC timestamp minted at creation time and stored verbatim
+            (fromisoformat-parseable).
+          example: "2026-08-25T12:00:00.123456+00:00"
+
+    Health:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          example: "ok"
+
+    Error:
+      type: object
+      required:
+        - detail
+      description: >
+        The single, uniform error envelope for every non-2xx/3xx response. It
+        has exactly one key, `detail`, whose value is a non-empty human-readable
+        message. No stack traces, no HTML.
+      properties:
+        detail:
+          type: string
+          minLength: 1
+          example: "not found"
+      additionalProperties: false
