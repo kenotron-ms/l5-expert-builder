@@ -189,11 +189,14 @@ components:
           example: "a1B2c3D"
         short_url:
           type: string
+          format: uri
           description: >
-            The short URL. When URLSHORT_BASE_URL is set it is
-            `<base_url>/<code>` (joined with exactly one slash); otherwise it is
-            the root-relative `/<code>`.
-          example: "/a1B2c3D"
+            The absolute short URL whose path is exactly `/<code>`. When
+            URLSHORT_BASE_URL is set it is `<base_url>/<code>` (joined with
+            exactly one slash); otherwise the `scheme://host` origin is derived
+            from the incoming request (Host header) so the value is always an
+            absolute http(s) URL.
+          example: "http://127.0.0.1:8000/a1B2c3D"
 
     Stats:
       type: object

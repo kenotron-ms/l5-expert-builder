@@ -129,16 +129,32 @@ def _make_logger() -> logging.Logger:
     return logger
 
 
-def _short_url(config: Config, code: str) -> str:
-    """Join the configured base_url prefix with ``/{code}`` (exactly one slash).
+def _request_base(request: Request) -> str:
+    """Derive an absolute ``scheme://host[:port]`` origin from the request.
 
-    When ``base_url`` is unset the short_url is the root-relative ``/{code}``
-    (AC-18). ``base_url`` is carried verbatim by Config, so it may or may not
-    have a trailing slash; normalize to exactly one slash before the code.
+    Prefers the ASGI-parsed ``request.url`` (which already honors the ``Host``
+    header) and strips any path/query so only the origin remains. Falls back to
+    the raw ``Host`` header with an assumed ``http`` scheme if needed.
+    """
+    scheme = request.url.scheme or "http"
+    netloc = request.url.netloc
+    if not netloc:
+        netloc = request.headers.get("host", "127.0.0.1")
+    return f"{scheme}://{netloc}"
+
+
+def _short_url(config: Config, request: Request, code: str) -> str:
+    """Build the absolute short URL whose path is exactly ``/{code}`` (AC-1).
+
+    When ``URLSHORT_BASE_URL`` is set it is used verbatim as the prefix, joined
+    to the code with exactly one slash (AC-18). ``base_url`` is carried verbatim
+    by Config, so it may or may not have a trailing slash. When ``base_url`` is
+    unset the origin is derived from the incoming request (scheme + host) so the
+    returned URL is always absolute, never root-relative.
     """
     if config.base_url:
         return f"{config.base_url.rstrip('/')}/{code}"
-    return f"/{code}"
+    return f"{_request_base(request)}/{code}"
 
 
 def create_app(config: Config) -> FastAPI:
@@ -218,7 +234,10 @@ def create_app(config: Config) -> FastAPI:
         if existing is not None:
             return JSONResponse(
                 status_code=201,
-                content={"code": existing, "short_url": _short_url(config, existing)},
+                content={
+                    "code": existing,
+                    "short_url": _short_url(config, request, existing),
+                },
             )
 
         # A-2: mint a fresh code, retrying on PK collision (bounded).
@@ -227,7 +246,7 @@ def create_app(config: Config) -> FastAPI:
             return _err(500, "could not allocate a code")
         return JSONResponse(
             status_code=201,
-            content={"code": code, "short_url": _short_url(config, code)},
+            content={"code": code, "short_url": _short_url(config, request, code)},
         )
 
     @app.get("/api/stats/{code}")

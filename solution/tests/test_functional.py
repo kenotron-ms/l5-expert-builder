@@ -10,6 +10,7 @@ A-1/A-2/A-3 behaviors (dedupe, minted-code shape, verbatim redirect).
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 
 from starlette.testclient import TestClient
 
@@ -35,7 +36,10 @@ def test_full_lifecycle(client: TestClient) -> None:
     code = body["code"]
     assert set(body) == {"code", "short_url"}
     assert CODE_PATTERN.fullmatch(code) is not None
-    assert body["short_url"] == f"/{code}"
+    # short_url is an absolute http(s) URL whose path is exactly /{code} (AC-1).
+    short_url = body["short_url"]
+    assert short_url.startswith(("http://", "https://"))
+    assert urlsplit(short_url).path == f"/{code}"
 
     # Redirect is a real 302 whose Location is the stored URL byte-for-byte (A-3).
     redirect = client.get(f"/{code}", follow_redirects=False)

@@ -37,9 +37,10 @@ and clean, durable lifecycle behavior.
 | DELETE | `/api/{code}`       | 204     | 404, 405          | Delete a mapping (empty body on success). |
 | GET    | `/health`           | 200     | —                 | Liveness probe; works against an empty DB. |
 
-- `POST /api/shorten` returns `{code, short_url}`. `short_url` is
-  `<base_url>/<code>` when `URLSHORT_BASE_URL` is set (joined with exactly one
-  slash), otherwise the root-relative `/<code>`.
+- `POST /api/shorten` returns `{code, short_url}`. `short_url` is an absolute
+  http(s) URL whose path is exactly `/<code>`: `<base_url>/<code>` when
+  `URLSHORT_BASE_URL` is set (joined with exactly one slash), otherwise the
+  `scheme://host` origin is derived from the request's `Host` header.
 - Every error response is `application/json` with exactly one key, `detail`,
   carrying a non-empty message. Wrong method on a known path yields `405`,
   distinct from `404`.

@@ -28,7 +28,7 @@ are not lost; state is durable across restarts against the same `URLSHORT_DB`.
 | `PORT`              | `8000`         | TCP port to bind on `127.0.0.1`. Invalid values fall back to `8000`. |
 | `URLSHORT_DB`       | `urlshort.db`  | Path to the SQLite database file (created if missing). |
 | `URLSHORT_SEED`     | *(unset)*      | Optional integer seed for the code generator's RNG. When set, code generation is reproducible; invalid/missing values mean an unseeded RNG. |
-| `URLSHORT_BASE_URL` | *(unset)*      | Optional prefix for the returned `short_url`. Used verbatim (joined to the code with exactly one slash). When unset, `short_url` is root-relative (`/<code>`). |
+| `URLSHORT_BASE_URL` | *(unset)*      | Optional prefix for the returned `short_url`. Used verbatim (joined to the code with exactly one slash). When unset, the `scheme://host` origin is derived from the request's `Host` header so `short_url` is always an absolute http(s) URL with path `/<code>`. |
 
 ## Endpoints
 
